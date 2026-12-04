@@ -401,10 +401,19 @@ class Window(QMainWindow):
         self.rewatch()
 
     def rewatch(self):
-        if self.observer:
-            self.observer.stop()
-            self.observer.join()
+        self.stop_watching()
+        self.watch_failed = False
+        self.next_watch_check = time.monotonic() + 60
         self.observer = Observer()
+        # Start the dispatcher first so a missing root fails only its own watch.
+        # Starting all emitters together can leave the dispatcher unstarted.
+        try:
+            self.observer.start()
+        except (OSError, RuntimeError) as e:
+            self.stop_watching()
+            self.watch_failed = True
+            self.journal.add(f'Folder watching unavailable: {e}. Retrying in one minute.', 'ERROR')
+            return
         for p in self.config['pairs']:
             if not p['enabled'] or p['schedule'] != 'changes':
                 continue
@@ -412,13 +421,17 @@ class Window(QMainWindow):
             for root in roots:
                 try:
                     self.observer.schedule(Watcher(self.changed, p['id']), root, recursive=True)
-                except OSError as e:
+                except (OSError, RuntimeError) as e:
                     self.journal.add(f'{p["name"]}: could not watch {root}: {e}', 'ERROR')
-                    self.failed.add(p['id'])
-        try:
-            self.observer.start()
-        except (OSError, RuntimeError) as e:
-            self.journal.add(f'Folder watching unavailable: {e}. Interval and manual sync remain available.', 'ERROR')
+                    self.watch_failed = True
+
+    def stop_watching(self):
+        observer, self.observer = self.observer, None
+        if observer:
+            observer.stop()
+            # join() raises if startup failed before the dispatcher started.
+            if observer.ident is not None:
+                observer.join()
 
     def mark_changed(self, pid):
         now = time.monotonic()
@@ -427,6 +440,15 @@ class Window(QMainWindow):
 
     def tick(self):
         now = time.monotonic()
+        if now >= self.next_watch_check:
+            self.next_watch_check = now + 60
+            if (self.watch_failed or self.observer is None or not self.observer.is_alive()
+                    or any(not emitter.is_alive() for emitter in self.observer.emitters)):
+                self.rewatch()
+                # Reconcile changes made while watching was unavailable.
+                for p in self.config['pairs']:
+                    if p['enabled'] and p['schedule'] == 'changes':
+                        self.mark_changed(p['id'])
         for p in self.config['pairs']:
             if not p['enabled']:
                 continue
@@ -535,9 +557,7 @@ class Window(QMainWindow):
             self.finish_quit()
 
     def finish_quit(self):
-        if self.observer:
-            self.observer.stop()
-            self.observer.join()
+        self.stop_watching()
         self.tray.hide()
         QApplication.quit()
 

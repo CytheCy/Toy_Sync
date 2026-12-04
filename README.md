@@ -44,8 +44,11 @@ Sync Now runs all enabled pairs. Disable a pairing in its settings to pause it.
 
 Each pairing runs on folder changes or at a chosen interval in minutes. Folder
 watching uses Linux inotify through watchdog; events are grouped after 15 quiet
-seconds with a 60-second maximum wait. Interval timing starts when the app starts
-and resets on completion; it is not a wall-clock schedule. A new pairing waits
+seconds with a 60-second maximum wait. Folder watchers are checked every minute
+and restarted after failures; changes
+made while watching was unavailable are then reconciled. An unavailable folder
+does not stop other pairings from watching. Interval timing starts when the app
+starts and resets on completion; it is not a wall-clock schedule. A new pairing waits
 for a change, its interval, or Sync Now. Failed runs retry after a minute.
 Login launch and login sync are separate preferences; both must be checked for
 an immediate sync at login. Manual launch does not automatically sync.
